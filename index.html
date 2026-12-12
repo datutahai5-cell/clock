@@ -31,6 +31,12 @@
         .toggle-checkbox:checked + .toggle-label {
             background-color: #3B82F6;
         }
+
+        @keyframes timerFlash {
+            0%, 100% { background-color: #f1f5f9; }
+            50% { background-color: #fecaca; }
+        }
+        body.timer-done { animation: timerFlash 1s ease-in-out 6; }
     </style>
 </head>
 <body class="bg-slate-100 min-h-screen flex flex-col justify-between overflow-x-hidden text-slate-800 relative">
@@ -44,6 +50,12 @@
             <h1 class="text-xl sm:text-2xl font-bold text-slate-800 tracking-wide">きょうしつの時計</h1>
         </div>
         
+        <!-- Mode Toggle -->
+        <div class="flex items-center bg-slate-200 rounded-xl p-1">
+            <button id="modeClockBtn" class="font-bold py-1.5 px-3 sm:px-4 rounded-lg text-sm sm:text-base bg-blue-600 text-white">時計</button>
+            <button id="modeTimerBtn" class="font-bold py-1.5 px-3 sm:px-4 rounded-lg text-sm sm:text-base text-slate-700">タイマー</button>
+        </div>
+
         <!-- Quick Control Buttons -->
         <div class="flex items-center space-x-2 sm:space-x-3">
             <button id="fullscreenBtn" class="flex items-center space-x-1.5 bg-slate-700 hover:bg-slate-800 text-white font-bold py-2 px-3 sm:px-4 rounded-xl shadow transition transform active:scale-95 text-sm sm:text-base">
@@ -60,10 +72,42 @@
     <main class="flex-1 flex flex-col items-center justify-center p-4 max-w-5xl mx-auto w-full">
         
         <!-- Analog Clock Display Section -->
-        <section class="flex-1 flex flex-col items-center justify-center w-full h-full relative">
+        <section id="clockSection" class="flex-1 flex flex-col items-center justify-center w-full h-full relative">
             <div class="relative w-full max-w-[620px] aspect-square flex items-center justify-center p-2">
                 <!-- Clock Canvas -->
                 <canvas id="clockCanvas" class="w-full h-full drop-shadow-xl"></canvas>
+            </div>
+        </section>
+
+        <!-- Countdown Timer Section -->
+        <section id="timerSection" class="flex-1 flex-col items-center justify-center w-full h-full relative hidden">
+            <div id="timerDisplay" class="font-extrabold text-slate-800 leading-none" style="font-size: min(26vw, 220px)">45:00</div>
+            <div id="timerEndInfo" class="text-lg sm:text-xl font-bold text-slate-500 mt-2 h-7"></div>
+
+            <!-- Progress Bar -->
+            <div class="w-full max-w-2xl h-5 bg-slate-300 rounded-full mt-5 overflow-hidden">
+                <div id="timerBar" class="h-full bg-blue-600 rounded-full" style="width:100%; transition: width .3s linear"></div>
+            </div>
+
+            <!-- Preset Buttons -->
+            <div class="flex flex-wrap justify-center gap-2 mt-7">
+                <button class="presetBtn bg-white hover:bg-slate-200 font-bold py-2 px-4 rounded-xl shadow text-base sm:text-lg" data-min="5">5分</button>
+                <button class="presetBtn bg-white hover:bg-slate-200 font-bold py-2 px-4 rounded-xl shadow text-base sm:text-lg" data-min="10">10分</button>
+                <button class="presetBtn bg-white hover:bg-slate-200 font-bold py-2 px-4 rounded-xl shadow text-base sm:text-lg" data-min="15">15分</button>
+                <button class="presetBtn bg-white hover:bg-slate-200 font-bold py-2 px-4 rounded-xl shadow text-base sm:text-lg" data-min="30">30分</button>
+                <button class="presetBtn bg-blue-600 text-white hover:bg-blue-700 font-bold py-2 px-4 rounded-xl shadow text-base sm:text-lg" data-min="45">45分</button>
+                <span class="flex items-center gap-1 bg-white rounded-xl shadow px-3 py-1">
+                    <input id="customMin" type="number" min="1" max="180" placeholder="分" class="w-16 text-center font-bold text-lg bg-transparent focus:outline-none">
+                    <button id="customSetBtn" class="font-bold text-blue-600">セット</button>
+                </span>
+            </div>
+
+            <!-- Control Buttons -->
+            <div class="flex flex-wrap justify-center items-center gap-3 mt-7">
+                <button id="minusMinBtn" class="bg-slate-200 hover:bg-slate-300 font-bold py-3 px-4 rounded-2xl shadow text-lg">−1分</button>
+                <button id="timerStartBtn" class="bg-green-600 hover:bg-green-700 text-white font-extrabold py-4 px-10 rounded-2xl shadow text-2xl">スタート</button>
+                <button id="timerResetBtn" class="bg-slate-200 hover:bg-slate-300 font-bold py-3 px-5 rounded-2xl shadow text-lg">リセット</button>
+                <button id="plusMinBtn" class="bg-slate-200 hover:bg-slate-300 font-bold py-3 px-4 rounded-2xl shadow text-lg">＋1分</button>
             </div>
         </section>
 
@@ -317,6 +361,144 @@
                 }
             }
         });
+
+        // ---------- Countdown Timer ----------
+        const clockSection = document.getElementById('clockSection');
+        const timerSection = document.getElementById('timerSection');
+        const modeClockBtn = document.getElementById('modeClockBtn');
+        const modeTimerBtn = document.getElementById('modeTimerBtn');
+        const timerDisplay = document.getElementById('timerDisplay');
+        const timerEndInfo = document.getElementById('timerEndInfo');
+        const timerBar = document.getElementById('timerBar');
+        const timerStartBtn = document.getElementById('timerStartBtn');
+
+        let timerTotalSec = 45 * 60;   // 設定した秒数
+        let timerRemainSec = 45 * 60;  // 残り秒数
+        let timerEndAt = null;         // 終了時刻（実行中のみ）
+        let timerInterval = null;
+
+        function setMode(mode) {
+            const isTimer = mode === 'timer';
+            clockSection.classList.toggle('hidden', isTimer);
+            timerSection.classList.toggle('hidden', !isTimer);
+            timerSection.classList.toggle('flex', isTimer);
+            modeClockBtn.className = 'font-bold py-1.5 px-3 sm:px-4 rounded-lg text-sm sm:text-base ' + (isTimer ? 'text-slate-700' : 'bg-blue-600 text-white');
+            modeTimerBtn.className = 'font-bold py-1.5 px-3 sm:px-4 rounded-lg text-sm sm:text-base ' + (isTimer ? 'bg-blue-600 text-white' : 'text-slate-700');
+            if (!isTimer) resizeCanvas();
+        }
+        modeClockBtn.addEventListener('click', () => setMode('clock'));
+        modeTimerBtn.addEventListener('click', () => setMode('timer'));
+
+        function formatRemain(sec) {
+            sec = Math.max(0, Math.ceil(sec));
+            const m = Math.floor(sec / 60);
+            const s2 = sec % 60;
+            return m + ':' + String(s2).padStart(2, '0');
+        }
+
+        function renderTimer() {
+            timerDisplay.textContent = formatRemain(timerRemainSec);
+            const ratio = timerTotalSec > 0 ? Math.max(0, timerRemainSec / timerTotalSec) : 0;
+            timerBar.style.width = (ratio * 100) + '%';
+            let color = '#2563eb';
+            if (timerRemainSec <= 60) color = '#dc2626';
+            else if (timerRemainSec <= 300) color = '#ea580c';
+            timerBar.style.backgroundColor = color;
+            timerDisplay.style.color = timerRemainSec <= 60 && timerInterval ? '#dc2626' : '';
+            if (timerEndAt) {
+                const end = new Date(timerEndAt);
+                timerEndInfo.textContent = 'おわる時刻 ' + end.getHours() + ':' + String(end.getMinutes()).padStart(2, '0');
+            } else {
+                timerEndInfo.textContent = '';
+            }
+        }
+
+        function setTimerMinutes(min) {
+            stopTimer();
+            timerTotalSec = min * 60;
+            timerRemainSec = timerTotalSec;
+            document.body.classList.remove('timer-done');
+            timerStartBtn.textContent = 'スタート';
+            renderTimer();
+        }
+
+        function stopTimer() {
+            if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+            timerEndAt = null;
+        }
+
+        function beep() {
+            try {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                const ac = new AC();
+                [0, 0.45, 0.9].forEach(t => {
+                    const osc = ac.createOscillator();
+                    const gain = ac.createGain();
+                    osc.frequency.value = 880;
+                    gain.gain.value = 0.25;
+                    osc.connect(gain); gain.connect(ac.destination);
+                    osc.start(ac.currentTime + t);
+                    osc.stop(ac.currentTime + t + 0.35);
+                });
+            } catch (e) { /* 音が出なくても続ける */ }
+        }
+
+        function finishTimer() {
+            stopTimer();
+            timerRemainSec = 0;
+            timerStartBtn.textContent = 'スタート';
+            document.body.classList.add('timer-done');
+            renderTimer();
+            timerEndInfo.textContent = 'おわり！';
+            beep();
+        }
+
+        timerStartBtn.addEventListener('click', () => {
+            if (timerInterval) {
+                // 一時停止
+                timerRemainSec = Math.max(0, (timerEndAt - Date.now()) / 1000);
+                stopTimer();
+                timerStartBtn.textContent = 'つづける';
+                timerStartBtn.className = 'bg-green-600 hover:bg-green-700 text-white font-extrabold py-4 px-10 rounded-2xl shadow text-2xl';
+                renderTimer();
+                return;
+            }
+            if (timerRemainSec <= 0) timerRemainSec = timerTotalSec;
+            document.body.classList.remove('timer-done');
+            timerEndAt = Date.now() + timerRemainSec * 1000;
+            timerStartBtn.textContent = '一時停止';
+            timerStartBtn.className = 'bg-orange-500 hover:bg-orange-600 text-white font-extrabold py-4 px-10 rounded-2xl shadow text-2xl';
+            timerInterval = setInterval(() => {
+                timerRemainSec = (timerEndAt - Date.now()) / 1000;
+                if (timerRemainSec <= 0) { finishTimer(); return; }
+                renderTimer();
+            }, 200);
+            renderTimer();
+        });
+
+        document.getElementById('timerResetBtn').addEventListener('click', () => {
+            setTimerMinutes(timerTotalSec / 60);
+        });
+
+        document.querySelectorAll('.presetBtn').forEach(btn => {
+            btn.addEventListener('click', () => setTimerMinutes(parseInt(btn.dataset.min, 10)));
+        });
+
+        document.getElementById('customSetBtn').addEventListener('click', () => {
+            const v = parseInt(document.getElementById('customMin').value, 10);
+            if (v > 0) setTimerMinutes(Math.min(180, v));
+        });
+
+        function adjustMinute(delta) {
+            timerRemainSec = Math.max(0, timerRemainSec + delta * 60);
+            timerTotalSec = Math.max(timerTotalSec, timerRemainSec);
+            if (timerInterval) timerEndAt = Date.now() + timerRemainSec * 1000;
+            renderTimer();
+        }
+        document.getElementById('plusMinBtn').addEventListener('click', () => adjustMinute(1));
+        document.getElementById('minusMinBtn').addEventListener('click', () => adjustMinute(-1));
+
+        renderTimer();
 
         // Initialization
         window.onload = function() {
